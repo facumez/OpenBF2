@@ -814,7 +814,7 @@ bool tplSplit(const std::string& s, size_t& pos, std::string& out)
     return true;
 }
 
-void tplApply(const std::string& body)
+void tplApply(const std::string& body, bool isHud)
 {
     // Skip a group that only creates a template that already exists (e.g. self-hosted game).
     size_t start = 0;
@@ -825,7 +825,7 @@ void tplApply(const std::string& body)
         std::string line = body.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
         start = (bar == std::string::npos) ? body.size() + 1 : bar + 1;
         if (line.empty()) continue;
-        if (first)
+        if (first && !isHud)
         {
             first = false;
             const std::string pre = "ObjectTemplate.create ";
@@ -864,6 +864,7 @@ bool tplHandleChat(const std::wstring& wtext)
         return true;
     }
     if (text.find("~TPLREQ~") != std::string::npos) return true;   // request echo: never display
+    if (text.find("~TPLC~") != std::string::npos) return true;     // client->server button command (handled by the server script)
     at = text.find("~TPL~");
     if (at == std::string::npos) return false;
     if (!io::mainConsole) return true;
@@ -874,7 +875,15 @@ bool tplHandleChat(const std::wstring& wtext)
     const int part = atoi(sPart.c_str());
     const int parts = atoi(sParts.c_str());
     if (parts <= 0 || part < 0 || part >= parts) return true;
-    if (g_tplApplied.count(gid)) return true;
+    // HUD group "H<target>_<seq>": executed every time (no history), only on its target player (-1 = everybody)
+    const bool isHud = !gid.empty() && gid[0] == 'H';
+    if (isHud)
+    {
+        const int target = atoi(gid.c_str() + 1);
+        world::IPlayer* const me = world::playerManager ? world::playerManager->getLocalHumanPlayer() : 0;
+        if (target >= 0 && (!me || me->getId() != target)) return true;
+    }
+    else if (g_tplApplied.count(gid)) return true;
     if (::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer)) return true;  // we are the server
 
     TplGroup& g = g_tplPending[gid];
@@ -891,8 +900,8 @@ bool tplHandleChat(const std::wstring& wtext)
             else if (body[k] == '}') body[k] = '\\';
         }
         g_tplPending.erase(gid);
-        g_tplApplied.insert(gid);
-        tplApply(body);
+        if (!isHud) g_tplApplied.insert(gid);
+        tplApply(body, isHud);
     }
     return true;
 }

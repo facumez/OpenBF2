@@ -828,6 +828,19 @@ bool PythonHost::consoleSendCommand(std::string command, std::string a1, std::st
 {
     const std::string* const args[8] = { &a1, &a2, &a3, &a4, &a5, &a6, &a7, &a8 };
 
+#if !DEDICATED
+    // kit_diag: a client that is not the server forwards "kit_*" HUD button commands to the server
+    // script through chat (the server's ChatMessage handler reads "~TPLC~<command> <args>").
+    if (command.compare(0, 4, "kit_") == 0 && ::dice::hfe::game &&
+        !::dice::hfe::game->queryInterface(IID_IGameServer))
+    {
+        std::string msg = "~TPLC~" + command;
+        for (int i = 0; i < 8; ++i)
+            if (!args[i]->empty()) { msg += ' '; msg += *args[i]; }
+        ::dice::hfe::game->say(msg);
+    }
+#endif
+
     PyObject* const event = PyTuple_New(2);
     PyTuple_SetItem(event, 0, PyString_FromString(command.c_str()));        // steals
 
