@@ -814,6 +814,7 @@ void kitsyncLog(const std::string& msg)
 struct TplGroup { int parts; int got; std::vector<std::string> piece; };
 std::map<std::string, TplGroup> g_tplPending;
 std::string g_tplSid;                    // server session id; a different one resets everything
+int g_tplLast = 0;                       // last gid the server announced
 int g_tplNext = 1;                       // next gid to apply (groups are applied strictly in order)
 std::map<int, std::string> g_tplReady;   // complete groups waiting for earlier ones
 
@@ -822,11 +823,22 @@ void tplReset(const std::string& sid)
     kitsyncLog("sesion nueva del servidor: " + sid);
     g_tplSid = sid;
     g_tplNext = 1;
+    g_tplLast = 0;
     g_tplReady.clear();
     for (std::map<std::string, TplGroup>::iterator it = g_tplPending.begin(); it != g_tplPending.end();)
     {
         if (!it->first.empty() && it->first[0] != 'H') g_tplPending.erase(it++); else ++it;
     }
+}
+
+// Tell the server how far this client got ("~TPLK~<sid>_<lastAppliedGid>"); the server script uses it
+// to avoid handing out kits this client does not know yet.
+void tplAck(int n)
+{
+    if (!::dice::hfe::game) return;
+    char b[96];
+    sprintf(b, "~TPLK~%s_%d", g_tplSid.c_str(), n);
+    ::dice::hfe::game->say(b);
 }
 
 // "<sid>_<n>" -> sid, n
@@ -899,9 +911,16 @@ bool tplHandleChat(const std::wstring& wtext)
         static int s_prev = -1;
         std::string sid; int last = 0;
         const bool isServer = ::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer);
-        if (!isServer && tplParseGid(text.substr(at + 6), sid, last))
+        if (isServer && tplParseGid(text.substr(at + 6), sid, last))
+        {
+            g_tplSid = sid;
+            tplAck(last);                  // the process hosting the game already has everything
+        }
+        else if (!isServer && tplParseGid(text.substr(at + 6), sid, last))
         {
             if (sid != g_tplSid) { tplReset(sid); s_prev = -1; }
+            g_tplLast = last;
+            tplAck(g_tplNext - 1);
             if (last >= g_tplNext)
             {
                 // behind: ask for the history the first time, and again only if no progress since the previous heartbeat
@@ -919,6 +938,7 @@ bool tplHandleChat(const std::wstring& wtext)
         return true;
     }
     if (text.find("~TPLREQ~") != std::string::npos) return true;   // request echo: never display
+    if (text.find("~TPLK~") != std::string::npos) return true;     // client ack (handled by the server script)
     if (text.find("~TPLC~") != std::string::npos) return true;     // client->server button command (handled by the server script)
     at = text.find("~TPL~");
     if (at == std::string::npos) return false;
@@ -980,6 +1000,7 @@ bool tplHandleChat(const std::wstring& wtext)
                 ++g_tplNext;
                 tplApply(cmds, false);
             }
+            if (g_tplNext - 1 >= g_tplLast) tplAck(g_tplNext - 1);   // caught up: confirm right away
         }
     }
     return true;
