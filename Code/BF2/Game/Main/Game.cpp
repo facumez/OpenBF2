@@ -866,7 +866,12 @@ bool tplHandleChat(const std::wstring& wtext)
     {
         std::string body;
         for (int i = 0; i < g.parts; ++i) body += g.piece[i];
-        for (size_t k = 0; k < body.size(); ++k) if (body[k] == '^') body[k] = ' ';
+        for (size_t k = 0; k < body.size(); ++k)
+        {
+            if (body[k] == '^') body[k] = ' ';
+            else if (body[k] == '`') body[k] = '"';
+            else if (body[k] == '}') body[k] = '\\';
+        }
         g_tplPending.erase(gid);
         g_tplApplied.insert(gid);
         tplApply(body);
