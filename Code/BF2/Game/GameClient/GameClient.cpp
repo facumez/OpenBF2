@@ -1863,6 +1863,7 @@ bool GameClient::createObject(unsigned int templateId, unsigned short networkabl
         world::objectTemplateManager->getTemplate(templateId);                      // PE +0x24
     if (!objectTemplate)
     {
+        { FILE* kf = fopen("kitsync_client.log", "a"); if (kf) { fprintf(kf, "createObject: template id %u NO ENCONTRADO\n", templateId); fclose(kf); } }
         Debug(DEBUGTYPE_8, GAMECLIENT_FILE, 1587, "") << "Template id " << templateId << " not found (object skipped)";
         return false;
     }
@@ -1879,6 +1880,7 @@ bool GameClient::createKit(unsigned int templateId, unsigned short networkableId
         world::objectTemplateManager->getTemplate(templateId);                      // PE +0x24
     if (!objectTemplate)
     {
+        { FILE* kf = fopen("kitsync_client.log", "a"); if (kf) { fprintf(kf, "createKit: template id %u NO ENCONTRADO\n", templateId); fclose(kf); } }
         Debug(DEBUGTYPE_8, GAMECLIENT_FILE, 1620, "") << "Template id " << templateId << " not found (object skipped)";
         return false;
     }

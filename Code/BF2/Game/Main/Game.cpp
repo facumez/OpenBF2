@@ -105,6 +105,8 @@
 #include <map>
 #include <set>
 #include <vector>
+#include <cstdio>
+#include <cstdlib>
 #include "../../IO/Console/Console.h"        // template sync: run replicated ObjectTemplate.* commands
 #include "../../Scene/Object/ObjectTypes/Base/ObjectTemplateManager.h"
 #include "../IGameServer.h"
@@ -801,6 +803,14 @@ void Game::outputChatString(ChannelMessageType, const std::string&,
 // parts arrived, and never on the process that is itself the server.
 // ---------------------------------------------------------------------------------------------
 namespace {
+void kitsyncLog(const std::string& msg)
+{
+    FILE* f = fopen("kitsync_client.log", "a");
+    if (!f) return;
+    fprintf(f, "%s\n", msg.c_str());
+    fflush(f);
+    fclose(f);
+}
 struct TplGroup { int parts; int got; std::vector<std::string> piece; };
 std::map<std::string, TplGroup> g_tplPending;
 std::set<std::string> g_tplApplied;
@@ -834,11 +844,24 @@ void tplApply(const std::string& body, bool isHud)
                 const size_t sp = line.rfind(' ');
                 if (sp != std::string::npos && world::objectTemplateManager &&
                     world::objectTemplateManager->getTemplate(line.substr(sp + 1)))
+                {
+                    kitsyncLog("  grupo omitido: '" + line.substr(sp + 1) + "' ya existe");
                     return;
+                }
             }
         }
         std::string out;
         io::mainConsole->executeLine(line, out, false, false, false, false, false);
+        if (!out.empty()) kitsyncLog("  cmd '" + line + "' -> " + out);
+        if (!isHud && line.compare(0, 22, "ObjectTemplate.create ") == 0)
+        {
+            const size_t sp = line.rfind(' ');
+            world::IObjectTemplate* const t = (sp != std::string::npos && world::objectTemplateManager)
+                ? world::objectTemplateManager->getTemplate(line.substr(sp + 1)) : 0;
+            char b[64];
+            sprintf(b, "%u", t ? t->getId() : 0xFFFFFFFFu);
+            kitsyncLog("  creado '" + line.substr(sp + 1) + "' id=" + b);
+        }
     }
 }
 
@@ -858,6 +881,7 @@ bool tplHandleChat(const std::wstring& wtext)
             else
             {
                 s_skip = 2;                                  // ask again only every 3rd heartbeat
+                kitsyncLog("pidiendo historial al servidor (ultimo gid " + std::string(text.c_str() + at + 6) + ")");
                 if (::dice::hfe::game) ::dice::hfe::game->say("~TPLREQ~");   // server resends its history
             }
         }
@@ -901,6 +925,7 @@ bool tplHandleChat(const std::wstring& wtext)
         }
         g_tplPending.erase(gid);
         if (!isHud) g_tplApplied.insert(gid);
+        kitsyncLog(std::string(isHud ? "HUD " : "GRUPO ") + gid + " (" + body.substr(0, 60) + ")");
         tplApply(body, isHud);
     }
     return true;
