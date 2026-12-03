@@ -101,6 +101,14 @@
 #include "../Objects/Game/TriggerManager.h"
 #include "../Objects/Game/TriggerableManager.h"
 #include "../Utility/BuildNrUtil.h"          // getBF2Version's build stamp
+#if !DEDICATED
+#include <map>
+#include <set>
+#include <vector>
+#include "../../IO/Console/Console.h"        // template sync: run replicated ObjectTemplate.* commands
+#include "../../Scene/Object/ObjectTypes/Base/ObjectTemplateManager.h"
+#include "../IGameServer.h"
+#endif
 
 namespace dice {
 namespace hfe {
@@ -783,6 +791,91 @@ void Game::outputChatString(ChannelMessageType, const std::string&,
     // client's own body for this overload was not located; nothing reaches it in either image.
 }
 
+#if !DEDICATED
+// ---------------------------------------------------------------------------------------------
+// Template sync (kit_diag): the server script creates kit templates at runtime and announces the
+// exact console commands through game.sayAll as
+//     ~TPL~<gid>~<part>~<parts>~<cmd1>|<cmd2>|...
+// The client replays them on its own console so both sides allocate the same sequential template
+// ids. Messages are swallowed (never shown). A group is applied once (by gid), only after all its
+// parts arrived, and never on the process that is itself the server.
+// ---------------------------------------------------------------------------------------------
+namespace {
+struct TplGroup { int parts; int got; std::vector<std::string> piece; };
+std::map<std::string, TplGroup> g_tplPending;
+std::set<std::string> g_tplApplied;
+
+bool tplSplit(const std::string& s, size_t& pos, std::string& out)
+{
+    const size_t e = s.find('~', pos);
+    if (e == std::string::npos) return false;
+    out = s.substr(pos, e - pos);
+    pos = e + 1;
+    return true;
+}
+
+void tplApply(const std::string& body)
+{
+    // Skip a group that only creates a template that already exists (e.g. self-hosted game).
+    size_t start = 0;
+    bool first = true;
+    while (start <= body.size())
+    {
+        size_t bar = body.find('|', start);
+        std::string line = body.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+        start = (bar == std::string::npos) ? body.size() + 1 : bar + 1;
+        if (line.empty()) continue;
+        if (first)
+        {
+            first = false;
+            const std::string pre = "ObjectTemplate.create ";
+            if (line.compare(0, pre.size(), pre) == 0)
+            {
+                const size_t sp = line.rfind(' ');
+                if (sp != std::string::npos && world::objectTemplateManager &&
+                    world::objectTemplateManager->getTemplate(line.substr(sp + 1)))
+                    return;
+            }
+        }
+        std::string out;
+        io::mainConsole->executeLine(line, out, false, false, false, false, false);
+    }
+}
+
+// Returns true if the text was a template-sync message (and must not be displayed).
+bool tplHandleChat(const std::wstring& wtext)
+{
+    const std::string text = makeNarrow(wtext);
+    const size_t at = text.find("~TPL~");
+    if (at == std::string::npos) return false;
+    if (!io::mainConsole) return true;
+    size_t pos = at + 5;
+    std::string gid, sPart, sParts;
+    if (!tplSplit(text, pos, gid) || !tplSplit(text, pos, sPart) || !tplSplit(text, pos, sParts))
+        return true;
+    const int part = atoi(sPart.c_str());
+    const int parts = atoi(sParts.c_str());
+    if (parts <= 0 || part < 0 || part >= parts) return true;
+    if (g_tplApplied.count(gid)) return true;
+    if (::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer)) return true;  // we are the server
+
+    TplGroup& g = g_tplPending[gid];
+    if (g.piece.empty()) { g.parts = parts; g.got = 0; g.piece.assign(parts, std::string()); }
+    if (g.piece[part].empty()) { g.piece[part] = text.substr(pos); ++g.got; }
+    if (g.got == g.parts)
+    {
+        std::string body;
+        for (int i = 0; i < g.parts; ++i) body += g.piece[i];
+        for (size_t k = 0; k < body.size(); ++k) if (body[k] == '^') body[k] = ' ';
+        g_tplPending.erase(gid);
+        g_tplApplied.insert(gid);
+        tplApply(body);
+    }
+    return true;
+}
+} // namespace
+#endif
+
 // Routes chat to the client HUD; dedicated mode is inert. Requires a HUD manager.
 // Squad messages can post a remote soldier marker before displaying nonempty text.
 // Unknown message types are fatal.
@@ -796,6 +889,8 @@ void Game::outputChatString(ChannelMessageType type, const std::wstring& text,
     (void)player;
     (void)team;
 #else
+    if (tplHandleChat(text))
+        return;
     switch (static_cast<int>(type))
     {
     case 0:

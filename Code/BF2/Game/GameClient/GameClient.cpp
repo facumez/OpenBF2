@@ -1863,7 +1863,7 @@ bool GameClient::createObject(unsigned int templateId, unsigned short networkabl
         world::objectTemplateManager->getTemplate(templateId);                      // PE +0x24
     if (!objectTemplate)
     {
-        Debug(DEBUGTYPE_6, GAMECLIENT_FILE, 1587, "") << "Template id " << templateId << " not found";
+        Debug(DEBUGTYPE_8, GAMECLIENT_FILE, 1587, "") << "Template id " << templateId << " not found (object skipped)";
         return false;
     }
     return createNetworkedObject(objectTemplate, networkableId, position, rotation) != 0;
@@ -1879,7 +1879,7 @@ bool GameClient::createKit(unsigned int templateId, unsigned short networkableId
         world::objectTemplateManager->getTemplate(templateId);                      // PE +0x24
     if (!objectTemplate)
     {
-        Debug(DEBUGTYPE_6, GAMECLIENT_FILE, 1620, "") << "Template id " << templateId << " not found";
+        Debug(DEBUGTYPE_8, GAMECLIENT_FILE, 1620, "") << "Template id " << templateId << " not found (object skipped)";
         return false;
     }
     world::IObject* const object =
