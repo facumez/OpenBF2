@@ -813,7 +813,31 @@ void kitsyncLog(const std::string& msg)
 }
 struct TplGroup { int parts; int got; std::vector<std::string> piece; };
 std::map<std::string, TplGroup> g_tplPending;
-std::set<std::string> g_tplApplied;
+std::string g_tplSid;                    // server session id; a different one resets everything
+int g_tplNext = 1;                       // next gid to apply (groups are applied strictly in order)
+std::map<int, std::string> g_tplReady;   // complete groups waiting for earlier ones
+
+void tplReset(const std::string& sid)
+{
+    kitsyncLog("sesion nueva del servidor: " + sid);
+    g_tplSid = sid;
+    g_tplNext = 1;
+    g_tplReady.clear();
+    for (std::map<std::string, TplGroup>::iterator it = g_tplPending.begin(); it != g_tplPending.end();)
+    {
+        if (!it->first.empty() && it->first[0] != 'H') g_tplPending.erase(it++); else ++it;
+    }
+}
+
+// "<sid>_<n>" -> sid, n
+bool tplParseGid(const std::string& g, std::string& sid, int& n)
+{
+    const size_t us = g.find('_');
+    if (us == std::string::npos || g.empty() || g[0] == 'H') return false;
+    sid = g.substr(0, us);
+    n = atoi(g.c_str() + us + 1);
+    return n > 0;
+}
 
 bool tplSplit(const std::string& s, size_t& pos, std::string& out)
 {
@@ -869,20 +893,27 @@ void tplApply(const std::string& body, bool isHud)
 bool tplHandleChat(const std::wstring& wtext)
 {
     const std::string text = makeNarrow(wtext);
-    size_t at = text.find("~TPLN~");      // heartbeat from the server: "~TPLN~<lastGid>"
+    size_t at = text.find("~TPLN~");      // heartbeat from the server: "~TPLN~<sid>_<lastGid>"
     if (at != std::string::npos)
     {
-        static int s_skip = 0;
-        const int last = atoi(text.c_str() + at + 6);
+        static int s_prev = -1;
+        std::string sid; int last = 0;
         const bool isServer = ::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer);
-        if (!isServer && last > static_cast<int>(g_tplApplied.size()))
+        if (!isServer && tplParseGid(text.substr(at + 6), sid, last))
         {
-            if (s_skip > 0) --s_skip;
-            else
+            if (sid != g_tplSid) { tplReset(sid); s_prev = -1; }
+            if (last >= g_tplNext)
             {
-                s_skip = 2;                                  // ask again only every 3rd heartbeat
-                kitsyncLog("pidiendo historial al servidor (ultimo gid " + std::string(text.c_str() + at + 6) + ")");
-                if (::dice::hfe::game) ::dice::hfe::game->say("~TPLREQ~");   // server resends its history
+                // behind: ask for the history the first time, and again only if no progress since the previous heartbeat
+                const bool firstTime = (s_prev == -1);
+                const bool stalled = (s_prev == g_tplNext);
+                s_prev = g_tplNext;
+                if (firstTime || stalled)
+                {
+                    char b[96]; sprintf(b, "pidiendo historial (siguiente %d, ultimo del servidor %d)", g_tplNext, last);
+                    kitsyncLog(b);
+                    if (::dice::hfe::game) ::dice::hfe::game->say("~TPLREQ~");
+                }
             }
         }
         return true;
@@ -907,7 +938,14 @@ bool tplHandleChat(const std::wstring& wtext)
         world::IPlayer* const me = world::playerManager ? world::playerManager->getLocalHumanPlayer() : 0;
         if (target >= 0 && (!me || me->getId() != target)) return true;
     }
-    else if (g_tplApplied.count(gid)) return true;
+    std::string gsid; int gn = 0;
+    if (!isHud)
+    {
+        if (!tplParseGid(gid, gsid, gn)) return true;
+        if (::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer)) return true;
+        if (gsid != g_tplSid) tplReset(gsid);
+        if (gn < g_tplNext || g_tplReady.count(gn)) return true;     // already applied / waiting
+    }
     if (::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer)) return true;  // we are the server
 
     TplGroup& g = g_tplPending[gid];
@@ -924,9 +962,25 @@ bool tplHandleChat(const std::wstring& wtext)
             else if (body[k] == '}') body[k] = '\\';
         }
         g_tplPending.erase(gid);
-        if (!isHud) g_tplApplied.insert(gid);
-        kitsyncLog(std::string(isHud ? "HUD " : "GRUPO ") + gid + " (" + body.substr(0, 60) + ")");
-        tplApply(body, isHud);
+        if (isHud)
+        {
+            kitsyncLog("HUD " + gid + " (" + body.substr(0, 60) + ")");
+            tplApply(body, true);
+        }
+        else
+        {
+            g_tplReady[gn] = body;
+            for (std::map<int, std::string>::iterator it = g_tplReady.find(g_tplNext); it != g_tplReady.end();
+                 it = g_tplReady.find(g_tplNext))
+            {
+                char b[32]; sprintf(b, "GRUPO %d ", it->first);
+                kitsyncLog(std::string(b) + "(" + it->second.substr(0, 60) + ")");
+                const std::string cmds = it->second;
+                g_tplReady.erase(it);
+                ++g_tplNext;
+                tplApply(cmds, false);
+            }
+        }
     }
     return true;
 }
