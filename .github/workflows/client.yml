@@ -1,0 +1,61 @@
+name: Client only (x86)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: Windows x86 client
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      BF2_PYTHON_OUT: ${{ github.workspace }}/out/ci-python/x86
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Check out the event commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build the embedded Python runtime
+        run: call Code\Build\python\build_python.cmd x86
+
+      - name: Configure
+        run: |
+          call Code\Build\vsdevcmd.cmd x86
+          if errorlevel 1 exit /b 1
+          cmake --preset msvc-x86 -B out/build/ci-x86 -DBF2_GAME_DIR:PATH="%GITHUB_WORKSPACE%/out/no-game-content" -DBF2_DICE_PY_LIB:FILEPATH="%BF2_PYTHON_OUT%/dice_py.lib" -DBF2_DICE_PY_DLL:FILEPATH="%BF2_PYTHON_OUT%/dice_py.dll"
+
+      - name: Build the client
+        run: |
+          call Code\Build\vsdevcmd.cmd x86
+          if errorlevel 1 exit /b 1
+          cmake --build out/build/ci-x86 --target bf2_aidll bf2_client
+
+      - name: Upload the client
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: client-windows-x86
+          path: out/build/ci-x86/bin_client/*
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 14
+
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnostics-client
+          path: |
+            out/ci-python/**/*.log
+            out/build/ci-x86/CMakeFiles/CMakeConfigureLog.yaml
+            Code/Build/obj_*_native/*.log
+          if-no-files-found: ignore
+          retention-days: 7
