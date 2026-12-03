@@ -846,7 +846,25 @@ void tplApply(const std::string& body)
 bool tplHandleChat(const std::wstring& wtext)
 {
     const std::string text = makeNarrow(wtext);
-    const size_t at = text.find("~TPL~");
+    size_t at = text.find("~TPLN~");      // heartbeat from the server: "~TPLN~<lastGid>"
+    if (at != std::string::npos)
+    {
+        static int s_skip = 0;
+        const int last = atoi(text.c_str() + at + 6);
+        const bool isServer = ::dice::hfe::game && ::dice::hfe::game->queryInterface(IID_IGameServer);
+        if (!isServer && last > static_cast<int>(g_tplApplied.size()))
+        {
+            if (s_skip > 0) --s_skip;
+            else
+            {
+                s_skip = 2;                                  // ask again only every 3rd heartbeat
+                if (::dice::hfe::game) ::dice::hfe::game->say("~TPLREQ~");   // server resends its history
+            }
+        }
+        return true;
+    }
+    if (text.find("~TPLREQ~") != std::string::npos) return true;   // request echo: never display
+    at = text.find("~TPL~");
     if (at == std::string::npos) return false;
     if (!io::mainConsole) return true;
     size_t pos = at + 5;
